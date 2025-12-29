@@ -45,6 +45,8 @@
 - ✅ **Date Filtering**: Only scrapes properties from the last 3 months
 - ✅ **Two-Phase Scraping**: Advanced Flatfox scraping with pre-scraping mode
 - ✅ **Production Ready**: Built for reliability, scalability, and maintainability
+- 🔄 **Future: Multi-Database Support** - MongoDB, MySQL, and more (coming soon)
+- 🔄 **Future: More Website Scrapers** - Dynamic configuration for any real estate site
 
 ## ✨ Features
 
@@ -716,6 +718,12 @@ If you find this project useful:
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
+## 👥 Authors
+
+**codiexy** & **jaryaltester**
+
+Built with passion and dedication to create a production-ready web scraping solution.
+
 ## 🙏 Acknowledgments
 
 - Built with [TypeScript](https://www.typescriptlang.org/)
@@ -727,7 +735,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 <div align="center">
 
-**Made with ❤️ using Clean Architecture principles**
+**Made with ❤️ by codiexy & jaryaltester using Clean Architecture principles**
 
 ⭐ **Star this repo if you find it helpful!**
 
