@@ -1,7 +1,7 @@
 {
   "name": "real-estate-scraper",
   "version": "1.0.0",
-  "description": "Lightweight Node.js web scraping application for real estate listings",
+  "description": "Production-ready Node.js automated web scraping system for real estate listings with cron jobs, queue-based processing, bulk API integration, and secure token authentication. Built with TypeScript, Clean Architecture, and supports multiple scrapers (Flatfox, Alloggiticino).",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
@@ -31,9 +31,23 @@
     "web-scraping",
     "real-estate",
     "playwright",
-    "cheerio"
+    "cheerio",
+    "nodejs",
+    "typescript",
+    "automated-scraping",
+    "cron-jobs",
+    "queue-processing",
+    "bulk-api",
+    "prisma",
+    "postgresql",
+    "production-ready",
+    "clean-architecture",
+    "property-scraper",
+    "real-estate-api",
+    "data-collection",
+    "automation"
   ],
-  "author": "",
+  "author": "codiexy, jaryaltester",
   "license": "MIT",
   "dependencies": {
     "@prisma/adapter-pg": "^7.2.0",

@@ -649,6 +649,69 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - Add tests for new features
 - Update documentation as needed
 
+## 🚀 Roadmap & Future Plans
+
+We're continuously improving this project! Based on community feedback and adoption, we plan to expand the capabilities:
+
+### 🗄️ Multi-Database Support (Coming Soon)
+
+If this repository receives good response, we will add support for multiple databases:
+
+- ✅ **PostgreSQL** (Current)
+- 🔄 **MongoDB** - Full support with dynamic configuration
+- 🔄 **MySQL** - Full support with dynamic configuration
+- 🔄 **SQLite** - For lightweight deployments
+- 🔄 **Other popular databases** - Based on community requests
+
+**How it will work:**
+- Simply set your database type in configuration
+- All database operations will be handled automatically
+- No code changes needed - just configuration updates
+- Production-ready with optimized queries for each database
+
+### 🌐 Additional Website Scrapers (Coming Soon)
+
+We plan to add support for more real estate websites:
+
+- ✅ **Flatfox** (Current)
+- ✅ **Alloggiticino** (Current)
+- 🔄 **More major real estate platforms** - Based on demand
+- 🔄 **Dynamic scraper configuration** - Easy to add new sources
+- 🔄 **Universal scraper adapter** - Support for any website with simple config
+
+**How it will work:**
+- Add new scrapers through simple configuration files
+- No code changes required for new websites
+- Dynamic scraper detection and routing
+- Production-ready with built-in error handling
+
+### ⚙️ Dynamic Configuration System
+
+All future features will be **fully dynamic** and **configuration-driven**:
+
+- **Database Selection**: Choose your database via config
+- **Scraper Selection**: Enable/disable scrapers via config
+- **API Integration**: Configure multiple external APIs
+- **Custom Workflows**: Define your own processing pipelines
+- **Production Ready**: All features tested and optimized for production
+
+**Benefits:**
+- ✅ Zero code changes needed
+- ✅ Simple configuration updates
+- ✅ Production-ready out of the box
+- ✅ Easy to scale and maintain
+
+### 📊 How to Support This Project
+
+If you find this project useful:
+
+- ⭐ **Star this repository** - Help us reach more developers
+- 🐛 **Report issues** - Help us improve
+- 💡 **Suggest features** - Tell us what you need
+- 🤝 **Contribute** - Pull requests are welcome!
+
+**The more stars and engagement we get, the faster we'll implement these features!**
+
 ## 📄 License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
@@ -666,6 +729,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 **Made with ❤️ using Clean Architecture principles**
 
-⭐ Star this repo if you find it helpful!
+⭐ **Star this repo if you find it helpful!**
+
+**Help us grow - Your support drives our roadmap! 🚀**
 
 </div>
