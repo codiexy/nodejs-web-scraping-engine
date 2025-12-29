@@ -1,0 +1,67 @@
+{
+  "name": "real-estate-scraper",
+  "version": "1.0.0",
+  "description": "Lightweight Node.js web scraping application for real estate listings",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "worker": "node dist/workers/revised-worker.js",
+    "cron:pre-scraping": "node dist/workers/cron-pre-scraping.js",
+    "cron:scrap-properties": "node dist/workers/cron-fetch-listings.js",
+    "cron:scrap-property-details": "node dist/workers/cron-fetch-property-details.js",
+    "cron:upload-scrap-properties": "node dist/workers/cron-push-external-api.js",
+    "cli": "tsx src/cli/index.ts",
+    "migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:reset": "prisma migrate reset",
+    "db:generate": "prisma generate",
+    "db:studio": "node scripts/prisma-studio.js",
+    "db:push": "prisma db push",
+    "db:pull": "prisma db pull",
+    "lint": "eslint src --ext .ts",
+    "type-check": "tsc --noEmit",
+    "generate": "prisma generate",
+    "test:flatfox": "tsx src/scripts/test-flatfox.ts",
+    "test:server": "tsx src/scripts/test-server.ts"
+  },
+  "keywords": [
+    "web-scraping",
+    "real-estate",
+    "playwright",
+    "cheerio"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.2.0",
+    "@prisma/client": "^7.2.0",
+    "axios": "^1.7.7",
+    "cheerio": "^1.0.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.22.1",
+    "node-cron": "^3.0.3",
+    "pg": "^8.13.1",
+    "pino": "^9.5.0",
+    "pino-pretty": "^11.2.2",
+    "playwright": "^1.48.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.7.5",
+    "@types/node-cron": "^3.0.11",
+    "@types/pg": "^8.11.6",
+    "@typescript-eslint/eslint-plugin": "^8.7.0",
+    "@typescript-eslint/parser": "^8.7.0",
+    "dotenv-cli": "^11.0.0",
+    "eslint": "^9.12.0",
+    "prisma": "^7.2.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+*.swp
+*.swo
+playwright/.cache/
+playwright-report/
+test-results/
+
+
+
+/src/generated/prisma

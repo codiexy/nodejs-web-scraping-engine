@@ -1,0 +1,72 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Property {
+  id          Int      @id @default(autoincrement())
+  title       String   @db.VarChar(500)
+  description String?  @db.Text
+  price       Decimal? @db.Decimal(12, 2)
+  otherData   Json     @map("other_data") // JSON - includes all pricing and additional extracted data
+  status      String?  @db.VarChar(50)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  queues Queue[]
+
+  @@index([status], name: "idx_properties_status")
+  @@index([createdAt], name: "idx_properties_created_at")
+  @@map("properties")
+}
+
+model Queue {
+  id         Int      @id @default(autoincrement())
+  propertyId Int      @map("property_id")
+  error      Json? // JSON format for error traceability
+  status     String   @default("draft") @db.VarChar(20) // draft | pending | done | error
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([status], name: "idx_queue_status")
+  @@index([propertyId], name: "idx_queue_property_id")
+  @@index([status, createdAt], name: "idx_queue_status_created_at")
+  @@map("queues")
+}
+
+model Option {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique @db.VarChar(255)
+  value     String   @db.Text
+  status    String?  @db.VarChar(50)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([key], name: "idx_option_key")
+  @@index([status], name: "idx_option_status")
+  @@map("options")
+}
+
+model InitialScraping {
+  id        Int      @id @default(autoincrement())
+  fk        BigInt?  // Flatfox pk (nullable initially)
+  otherData Json     @map("other_data") // Raw API metadata
+  status    Int      @default(0) // 0 = Pending, 1 = Done, 2 = Error
+  uniqueKey String?  @db.VarChar(255) // For duplicate prevention
+  uniqueValue String? @db.VarChar(255) // For duplicate prevention
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([status], name: "idx_initial_scraping_status")
+  @@index([fk], name: "idx_initial_scraping_fk")
+  @@index([uniqueKey, uniqueValue], name: "idx_initial_scraping_unique")
+  @@map("initial_scraping")
+}
