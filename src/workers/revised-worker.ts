@@ -118,27 +118,41 @@ class RevisedWorker {
 
           try {
             await this.fetchPropertyDetails.execute(queue.propertyId);
+            logger.debug(
+              { queueId: queue.id, propertyId: queue.propertyId },
+              'Step 2 completed successfully for property'
+            );
           } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            const errorStack = error instanceof Error ? error.stack : undefined;
+            
             logger.error(
               {
                 queueId: queue.id,
                 propertyId: queue.propertyId,
-                error: error instanceof Error ? error.message : String(error),
+                error: errorMessage,
+                stack: errorStack,
+                errorType: error?.constructor?.name,
               },
-              'Failed to process Step 2 for property'
+              'Failed to process Step 2 for property - error occurred during fetchPropertyDetails'
             );
-            // Continue with next entry
+            // Continue with next entry - error status should be set by FetchPropertyDetails
           }
 
           // Small delay between processing
           await this.sleep(1000);
         }
       } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const errorStack = error instanceof Error ? error.stack : undefined;
+        
         logger.error(
           {
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage,
+            stack: errorStack,
+            errorType: error?.constructor?.name,
           },
-          'Step 2 processor error'
+          'Step 2 processor error - unexpected error in processor loop'
         );
         await this.sleep(config.queue.pollIntervalMs);
       }
@@ -173,27 +187,41 @@ class RevisedWorker {
 
           try {
             await this.pushToExternalAPI.execute(queue.propertyId);
+            logger.debug(
+              { queueId: queue.id, propertyId: queue.propertyId },
+              'Step 3 completed successfully for property'
+            );
           } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            const errorStack = error instanceof Error ? error.stack : undefined;
+            
             logger.error(
               {
                 queueId: queue.id,
                 propertyId: queue.propertyId,
-                error: error instanceof Error ? error.message : String(error),
+                error: errorMessage,
+                stack: errorStack,
+                errorType: error?.constructor?.name,
               },
-              'Failed to process Step 3 for property'
+              'Failed to process Step 3 for property - error occurred during pushToExternalAPI'
             );
-            // Continue with next entry
+            // Continue with next entry - error status should be set by PushToExternalAPI
           }
 
           // Small delay between processing
           await this.sleep(1000);
         }
       } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const errorStack = error instanceof Error ? error.stack : undefined;
+        
         logger.error(
           {
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage,
+            stack: errorStack,
+            errorType: error?.constructor?.name,
           },
-          'Step 3 processor error'
+          'Step 3 processor error - unexpected error in processor loop'
         );
         await this.sleep(config.queue.pollIntervalMs);
       }

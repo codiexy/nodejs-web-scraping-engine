@@ -111,8 +111,11 @@ class PropertyDetailsFetcherCron {
           processed++;
 
           // Rate limiting: wait between requests to be respectful
+          // Use longer delay for property details fetching to avoid 429 errors
+          // Default delay is 2 seconds, but we'll use at least 3 seconds for property details
+          const delayMs = Math.max(config.scraping.crawlDelayMs, 3000);
           if (processed < draftQueues.length) {
-            await this.sleep(config.scraping.crawlDelayMs);
+            await this.sleep(delayMs);
           }
         } catch (error) {
           errors++;
@@ -174,56 +177,129 @@ class PropertyDetailsFetcherCron {
   }
 }
 
-// Initialize cron job
-const propertyDetailsFetcherCron = new PropertyDetailsFetcherCron();
+// Initialize cron job with error handling
+let propertyDetailsFetcherCron: PropertyDetailsFetcherCron;
 
-// Get cron schedule from environment (default: every 5 minutes)
-// Format: "*/5 * * * *" = every 5 minutes
-// Examples:
-//   "*/10 * * * *" = every 10 minutes
-//   "*/1 * * * *" = every minute
-//   "0 * * * *" = every hour
-// Supports both new (CRON_SCRAP_PROPERTY_DETAILS_SCHEDULE) and old (CRON_FETCH_PROPERTY_DETAILS_SCHEDULE) env vars
-const cronSchedule = process.env.CRON_SCRAP_PROPERTY_DETAILS_SCHEDULE || process.env.CRON_FETCH_PROPERTY_DETAILS_SCHEDULE || '*/5 * * * *';
+try {
+  propertyDetailsFetcherCron = new PropertyDetailsFetcherCron();
 
-logger.info(
-  { schedule: cronSchedule, batchSize: propertyDetailsFetcherCron['batchSize'] },
-  'Scrap property details cron job scheduled (formerly property details fetcher)'
-);
+  // Get cron schedule from environment (default: every 5 minutes)
+  // Format: "*/5 * * * *" = every 5 minutes
+  // Examples:
+  //   "*/10 * * * *" = every 10 minutes
+  //   "*/1 * * * *" = every minute
+  //   "0 * * * *" = every hour
+  // Supports both new (CRON_SCRAP_PROPERTY_DETAILS_SCHEDULE) and old (CRON_FETCH_PROPERTY_DETAILS_SCHEDULE) env vars
+  const cronSchedule = process.env.CRON_SCRAP_PROPERTY_DETAILS_SCHEDULE || process.env.CRON_FETCH_PROPERTY_DETAILS_SCHEDULE || '*/5 * * * *';
 
-// Schedule the cron job
-cron.schedule(cronSchedule, async () => {
-  await propertyDetailsFetcherCron.execute();
-}, {
-  scheduled: true,
-  timezone: 'UTC',
-});
+  logger.info(
+    { schedule: cronSchedule, batchSize: propertyDetailsFetcherCron['batchSize'] },
+    'Scrap property details cron job scheduled (formerly property details fetcher)'
+  );
 
-// Execute immediately on startup (optional, can be disabled)
-// Supports both new (CRON_SCRAP_PROPERTY_DETAILS_RUN_ON_STARTUP) and old (CRON_FETCH_PROPERTY_DETAILS_RUN_ON_STARTUP) env vars
-const runOnStartup = process.env.CRON_SCRAP_PROPERTY_DETAILS_RUN_ON_STARTUP === 'true' || process.env.CRON_FETCH_PROPERTY_DETAILS_RUN_ON_STARTUP === 'true';
-if (runOnStartup) {
-  logger.info('Executing scrap property details cron job on startup');
-  propertyDetailsFetcherCron.execute().catch((error) => {
-    logger.error(
-      { error: error instanceof Error ? error.message : String(error) },
-      'Scrap property details cron job failed on startup'
-    );
+  // Schedule the cron job
+  cron.schedule(cronSchedule, async () => {
+    await propertyDetailsFetcherCron.execute();
+  }, {
+    scheduled: true,
+    timezone: 'UTC',
   });
+
+  // Execute immediately on startup (optional, can be disabled)
+  // Supports both new (CRON_SCRAP_PROPERTY_DETAILS_RUN_ON_STARTUP) and old (CRON_FETCH_PROPERTY_DETAILS_RUN_ON_STARTUP) env vars
+  const runOnStartup = process.env.CRON_SCRAP_PROPERTY_DETAILS_RUN_ON_STARTUP === 'true' || process.env.CRON_FETCH_PROPERTY_DETAILS_RUN_ON_STARTUP === 'true';
+  if (runOnStartup) {
+    logger.info('Executing scrap property details cron job on startup');
+    propertyDetailsFetcherCron.execute().catch((error) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        'Scrap property details cron job failed on startup'
+      );
+    });
+  }
+} catch (error) {
+  logger.error(
+    { error: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack : undefined },
+    'Failed to initialize scrap property details cron job'
+  );
+  // Don't exit - let PM2 handle restart
+  propertyDetailsFetcherCron = null as any;
 }
 
+// Handle unhandled errors to prevent crashes
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error(
+    { reason, promise },
+    'Unhandled Rejection in scrap property details cron job'
+  );
+});
+
+process.on('uncaughtException', (error) => {
+  logger.error(
+    { error: error.message, stack: error.stack },
+    'Uncaught Exception in scrap property details cron job'
+  );
+  // Don't exit on uncaught exception - let PM2 handle it
+});
+
 // Handle graceful shutdown
+let isShuttingDown = false;
+
 process.on('SIGINT', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGINT again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGINT, shutting down property details fetcher cron...');
-  await propertyDetailsFetcherCron.cleanup();
-  process.exit(0);
+  try {
+    if (propertyDetailsFetcherCron) {
+      await propertyDetailsFetcherCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
 
 process.on('SIGTERM', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGTERM again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGTERM, shutting down property details fetcher cron...');
-  await propertyDetailsFetcherCron.cleanup();
-  process.exit(0);
+  try {
+    if (propertyDetailsFetcherCron) {
+      await propertyDetailsFetcherCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
+
+// Keep process alive - use multiple methods for PM2 compatibility
+try {
+  process.stdin.resume();
+} catch (error) {
+  // stdin might not be available in PM2, that's okay
+}
+
+// Keep event loop alive with interval (PM2 compatible)
+setInterval(() => {
+  // Heartbeat to keep process alive
+}, 60000); // Every minute
 
 logger.info('Scrap property details cron job initialized and running (formerly property details fetcher)');
 

@@ -1,0 +1,21 @@
+{
+  "scraping": {
+    "crawlDelayMs": 2000,
+    "maxRetries": 3,
+    "requestTimeoutMs": 30000,
+    "maxConcurrentJobs": 5
+  },
+  "queue": {
+    "pollIntervalMs": 5000,
+    "maxAttempts": 3
+  },
+  "sites": {
+    "enableFlatfox": true,
+    "enableAlloggiticino": true
+  },
+  "api": {
+    "timeout": 180000,
+    "downloadAssets": false
+  }
+}
+

@@ -369,6 +369,53 @@ class ScrapingCLI {
     }
   }
 
+  /**
+   * Bulk update error status to pending for a given table
+   * @param tableName - Table name ('queue' or 'initial_scraping')
+   * @param limit - Maximum number of entries to update
+   */
+  async bulkRetryErrors(tableName: string, limit: number): Promise<void> {
+    try {
+      if (limit <= 0) {
+        console.error('❌ Error: Limit must be greater than 0');
+        process.exit(1);
+        return;
+      }
+
+      let updatedCount = 0;
+      const normalizedTableName = tableName.toLowerCase().trim();
+
+      if (normalizedTableName === 'queue') {
+        // Update Queue table: error -> pending
+        updatedCount = await this.queueRepository.bulkUpdateErrorToPending(limit);
+        console.log(`\n✅ Updated ${updatedCount} queue entries from error to pending status`);
+      } else if (normalizedTableName === 'initial_scraping' || normalizedTableName === 'initialscraping') {
+        // Update InitialScraping table: status 2 (error) -> status 0 (pending)
+        updatedCount = await this.initialScrapingRepository.bulkUpdateErrorToPending(limit);
+        console.log(`\n✅ Updated ${updatedCount} initial_scraping entries from error (status=2) to pending (status=0)`);
+      } else {
+        console.error(`❌ Error: Unknown table name "${tableName}"`);
+        console.error('   Supported tables: queue, initial_scraping');
+        process.exit(1);
+        return;
+      }
+
+      if (updatedCount === 0) {
+        console.log(`\nℹ️  No error entries found in ${normalizedTableName} table`);
+      }
+
+      logger.info({ tableName: normalizedTableName, limit, updatedCount }, 'Bulk retry errors completed');
+      process.exit(0);
+    } catch (error) {
+      logger.error(
+        { tableName, limit, error: error instanceof Error ? error.message : String(error) },
+        'Failed to bulk retry errors'
+      );
+      console.error(`\n❌ Error: ${error instanceof Error ? error.message : String(error)}`);
+      process.exit(1);
+    }
+  }
+
   async listProperties(limit: number = 10, offset: number = 0): Promise<void> {
     try {
       const properties = await this.propertyRepository.findAll(limit, offset);
@@ -670,6 +717,23 @@ class ScrapingCLI {
     console.log('');
     console.log(`    ${colors.dim}Example:${colors.reset}`);
     console.log(example('npm run cli queue:retry 42'));
+    console.log('');
+
+    console.log(`  ${command('retry-errors')} ${option('table=')} ${option('limit=')}`);
+    console.log(`    ${description('Bulk update error status to pending for a given table')}`);
+    console.log('');
+    console.log(`    ${colors.dim}Options:${colors.reset}`);
+    console.log(`      ${option('table=')}  ${description('Required. Table name (queue or initial_scraping)')}`);
+    console.log(`      ${option('limit=')}  ${description('Required. Maximum number of entries to update (e.g., limit=50)')}`);
+    console.log('');
+    console.log(`    ${colors.dim}Details:${colors.reset}`);
+    console.log(`      ${description('• queue: Updates error status to pending in queue table')}`);
+    console.log(`      ${description('• initial_scraping: Updates error status (2) to pending (0) in initial_scraping table')}`);
+    console.log(`      ${description('• Updates oldest error entries first')}`);
+    console.log('');
+    console.log(`    ${colors.dim}Examples:${colors.reset}`);
+    console.log(example('npm run cli retry-errors table=queue limit=50'));
+    console.log(example('npm run cli retry-errors table=initial_scraping limit=100'));
     console.log('');
 
     // Property Commands
@@ -978,6 +1042,35 @@ if (args.length === 0 || args[0] === 'help' || args[0] === '--help' || args[0] =
           }
           await cli.retryQueueEntry(parseInt(commandArgs[0], 10));
           break;
+
+        case 'retry-errors': {
+          const tableName = flags.table;
+          const limitStr = flags.limit;
+
+          if (!tableName) {
+            console.error('\n❌ Error: Table name is required');
+            console.error('   Usage: npm run cli retry-errors table=<tableName> limit=<limit>');
+            console.error('   Supported tables: queue, initial_scraping\n');
+            process.exit(1);
+          }
+
+          if (!limitStr) {
+            console.error('\n❌ Error: Limit is required');
+            console.error('   Usage: npm run cli retry-errors table=<tableName> limit=<limit>');
+            console.error('   Example: npm run cli retry-errors table=queue limit=50\n');
+            process.exit(1);
+          }
+
+          const limit = parseInt(limitStr, 10);
+          if (isNaN(limit) || limit <= 0) {
+            console.error(`\n❌ Error: Invalid limit value: ${limitStr}`);
+            console.error('   Limit must be a positive number\n');
+            process.exit(1);
+          }
+
+          await cli.bulkRetryErrors(tableName, limit);
+          break;
+        }
 
         case 'pagination:show':
           await cli.showPaginationSettings();

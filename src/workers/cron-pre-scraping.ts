@@ -104,54 +104,127 @@ class PreScrapingCron {
   }
 }
 
-// Initialize cron job
-const preScrapingCron = new PreScrapingCron();
+// Initialize cron job with error handling
+let preScrapingCron: PreScrapingCron;
 
-// Get cron schedule from environment (default: daily at midnight)
-// Format: "0 0 * * *" = daily at midnight
-// Examples:
-//   "0 */6 * * *" = every 6 hours
-//   "0 2 * * *" = daily at 2 AM
-//   "0 0 * * 0" = weekly on Sunday at midnight
-const cronSchedule = process.env.CRON_PRE_SCRAPING_SCHEDULE || '0 0 * * *';
+try {
+  preScrapingCron = new PreScrapingCron();
 
-logger.info(
-  { schedule: cronSchedule, flatfoxEnabled: config.sites.enableFlatfox },
-  'Pre-scraping cron job scheduled'
-);
+  // Get cron schedule from environment (default: daily at midnight)
+  // Format: "0 0 * * *" = daily at midnight
+  // Examples:
+  //   "0 */6 * * *" = every 6 hours
+  //   "0 2 * * *" = daily at 2 AM
+  //   "0 0 * * 0" = weekly on Sunday at midnight
+  const cronSchedule = process.env.CRON_PRE_SCRAPING_SCHEDULE || '0 0 * * *';
 
-// Schedule the cron job
-cron.schedule(cronSchedule, async () => {
-  await preScrapingCron.execute();
-}, {
-  scheduled: true,
-  timezone: 'UTC',
-});
+  logger.info(
+    { schedule: cronSchedule, flatfoxEnabled: config.sites.enableFlatfox },
+    'Pre-scraping cron job scheduled'
+  );
 
-// Execute immediately on startup (optional, can be disabled)
-const runOnStartup = process.env.CRON_PRE_SCRAPING_RUN_ON_STARTUP === 'true';
-if (runOnStartup) {
-  logger.info('Executing pre-scraping cron job on startup');
-  preScrapingCron.execute().catch((error) => {
-    logger.error(
-      { error: error instanceof Error ? error.message : String(error) },
-      'Pre-scraping cron job failed on startup'
-    );
+  // Schedule the cron job
+  cron.schedule(cronSchedule, async () => {
+    await preScrapingCron.execute();
+  }, {
+    scheduled: true,
+    timezone: 'UTC',
   });
+
+  // Execute immediately on startup (optional, can be disabled)
+  const runOnStartup = process.env.CRON_PRE_SCRAPING_RUN_ON_STARTUP === 'true';
+  if (runOnStartup) {
+    logger.info('Executing pre-scraping cron job on startup');
+    preScrapingCron.execute().catch((error) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        'Pre-scraping cron job failed on startup'
+      );
+    });
+  }
+} catch (error) {
+  logger.error(
+    { error: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack : undefined },
+    'Failed to initialize pre-scraping cron job'
+  );
+  // Don't exit - let PM2 handle restart
+  preScrapingCron = null as any;
 }
 
+// Handle unhandled errors to prevent crashes
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error(
+    { reason, promise },
+    'Unhandled Rejection in pre-scraping cron job'
+  );
+});
+
+process.on('uncaughtException', (error) => {
+  logger.error(
+    { error: error.message, stack: error.stack },
+    'Uncaught Exception in pre-scraping cron job'
+  );
+  // Don't exit on uncaught exception - let PM2 handle it
+});
+
 // Handle graceful shutdown
+let isShuttingDown = false;
+
 process.on('SIGINT', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGINT again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGINT, shutting down pre-scraping cron...');
-  await preScrapingCron.cleanup();
-  process.exit(0);
+  try {
+    if (preScrapingCron) {
+      await preScrapingCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
 
 process.on('SIGTERM', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGTERM again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGTERM, shutting down pre-scraping cron...');
-  await preScrapingCron.cleanup();
-  process.exit(0);
+  try {
+    if (preScrapingCron) {
+      await preScrapingCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
+
+// Keep process alive - use multiple methods for PM2 compatibility
+try {
+  process.stdin.resume();
+} catch (error) {
+  // stdin might not be available in PM2, that's okay
+}
+
+// Keep event loop alive with interval (PM2 compatible)
+setInterval(() => {
+  // Heartbeat to keep process alive
+}, 60000); // Every minute
 
 logger.info('Pre-scraping cron job initialized and running');
 

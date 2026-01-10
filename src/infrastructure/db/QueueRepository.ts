@@ -2,7 +2,7 @@ import type { IQueueRepository } from '../../domain/interfaces/IQueueRepository.
 import type { Queue, QueueStatus } from '../../domain/entities/Queue.js';
 import { getPrismaClient } from './prisma.js';
 import type { Logger } from 'pino';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 export class QueueRepository implements IQueueRepository {
   constructor(private readonly logger: Logger) {}
@@ -129,6 +129,44 @@ export class QueueRepository implements IQueueRepository {
     await prisma.queue.delete({
       where: { id },
     });
+  }
+
+  /**
+   * Bulk update error status to pending
+   * @param limit - Maximum number of entries to update
+   * @returns Number of entries updated
+   */
+  async bulkUpdateErrorToPending(limit: number): Promise<number> {
+    const prisma = getPrismaClient(this.logger);
+    
+    // Find all error entries up to the limit
+    const errorEntries = await prisma.queue.findMany({
+      where: { status: 'error' },
+      orderBy: { updatedAt: 'asc' }, // Update oldest errors first
+      take: limit,
+      select: { id: true },
+    });
+
+    if (errorEntries.length === 0) {
+      return 0;
+    }
+
+    // Bulk update all found entries
+    const result = await prisma.queue.updateMany({
+      where: {
+        id: {
+          in: errorEntries.map(e => e.id),
+        },
+        status: 'error', // Double-check status hasn't changed
+      },
+      data: {
+        status: 'pending',
+        error: Prisma.JsonNull, // Clear error data
+        updatedAt: new Date(),
+      },
+    });
+
+    return result.count;
   }
 
   private mapPrismaToQueue(row: any): Queue {

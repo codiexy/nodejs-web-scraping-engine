@@ -45,7 +45,8 @@ app.post('/test/listing', async (req, res) => {
 
   try {
     const scraper = new FlatfoxScraper(logger);
-    const properties = await scraper.scrapeListingsPage();
+    const result = await scraper.scrapeListingsPage();
+    const properties = result.properties;
 
     if (properties.length === 0) {
       return res.status(404).json({ error: 'Property not found' });
@@ -97,7 +98,8 @@ app.post('/test/listings', async (req, res) => {
   try {
     const scraper = new FlatfoxScraper(logger);
 
-    const properties = await scraper.scrapeListingsPage();
+    const result = await scraper.scrapeListingsPage();
+    const properties = result.properties;
 
     let savedCount = 0;
     const savedProperties: any[] = [];

@@ -106,35 +106,53 @@ class ExternalApiPusherCron {
             total: pendingQueues.length,
             success: result.success,
             failed: result.failed.length,
+            failedPropertyIds: result.failed.slice(0, 10), // Log first 10 failed IDs
             durationMs: duration,
           },
           'External API pusher cron job completed (bulk import)'
         );
+
+        // Log warning if there were failures
+        if (result.failed.length > 0) {
+          logger.warn(
+            {
+              failedCount: result.failed.length,
+              failedPropertyIds: result.failed,
+              successCount: result.success,
+            },
+            'Some properties failed to push to external API - check queue entries with error status'
+          );
+        }
       } catch (error) {
         const duration = Date.now() - startTime;
-        const errorMessage =
-          error instanceof Error ? error.message : String(error);
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const errorStack = error instanceof Error ? error.stack : undefined;
 
         logger.error(
           {
             error: errorMessage,
+            stack: errorStack,
+            errorType: error?.constructor?.name,
             propertyCount: propertyIds.length,
+            propertyIds: propertyIds.slice(0, 10), // Log first 10 for debugging
             durationMs: duration,
           },
-          'Bulk import failed'
+          'Bulk import failed - API call or queue update failed'
         );
       }
     } catch (error) {
       const duration = Date.now() - startTime;
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
 
       logger.error(
         {
           error: errorMessage,
+          stack: errorStack,
+          errorType: error?.constructor?.name,
           durationMs: duration,
         },
-        'Upload scrap properties cron job failed'
+        'Upload scrap properties cron job failed - unexpected error in cron execution'
       );
     } finally {
       this.isRunning = false;
@@ -146,56 +164,129 @@ class ExternalApiPusherCron {
   }
 }
 
-// Initialize cron job
-const externalApiPusherCron = new ExternalApiPusherCron();
+// Initialize cron job with error handling
+let externalApiPusherCron: ExternalApiPusherCron;
 
-// Get cron schedule from environment (default: every 2 minutes)
-// Format: "*/2 * * * *" = every 2 minutes
-// Examples:
-//   "*/1 * * * *" = every minute
-//   "*/5 * * * *" = every 5 minutes
-//   "0 * * * *" = every hour
-// Supports both new (CRON_UPLOAD_SCRAP_PROPERTIES_SCHEDULE) and old (CRON_PUSH_EXTERNAL_API_SCHEDULE) env vars
-const cronSchedule = process.env.CRON_UPLOAD_SCRAP_PROPERTIES_SCHEDULE || process.env.CRON_PUSH_EXTERNAL_API_SCHEDULE || '*/2 * * * *';
+try {
+  externalApiPusherCron = new ExternalApiPusherCron();
 
-logger.info(
-  { schedule: cronSchedule, batchSize: externalApiPusherCron['batchSize'] },
-  'Upload scrap properties cron job scheduled (formerly external API pusher)'
-);
+  // Get cron schedule from environment (default: every 2 minutes)
+  // Format: "*/2 * * * *" = every 2 minutes
+  // Examples:
+  //   "*/1 * * * *" = every minute
+  //   "*/5 * * * *" = every 5 minutes
+  //   "0 * * * *" = every hour
+  // Supports both new (CRON_UPLOAD_SCRAP_PROPERTIES_SCHEDULE) and old (CRON_PUSH_EXTERNAL_API_SCHEDULE) env vars
+  const cronSchedule = process.env.CRON_UPLOAD_SCRAP_PROPERTIES_SCHEDULE || process.env.CRON_PUSH_EXTERNAL_API_SCHEDULE || '*/2 * * * *';
 
-// Schedule the cron job
-cron.schedule(cronSchedule, async () => {
-  await externalApiPusherCron.execute();
-}, {
-  scheduled: true,
-  timezone: 'UTC',
-});
+  logger.info(
+    { schedule: cronSchedule, batchSize: externalApiPusherCron['batchSize'] },
+    'Upload scrap properties cron job scheduled (formerly external API pusher)'
+  );
 
-// Execute immediately on startup (optional, can be disabled)
-// Supports both new (CRON_UPLOAD_SCRAP_PROPERTIES_RUN_ON_STARTUP) and old (CRON_PUSH_EXTERNAL_API_RUN_ON_STARTUP) env vars
-const runOnStartup = process.env.CRON_UPLOAD_SCRAP_PROPERTIES_RUN_ON_STARTUP === 'true' || process.env.CRON_PUSH_EXTERNAL_API_RUN_ON_STARTUP === 'true';
-if (runOnStartup) {
-  logger.info('Executing upload scrap properties cron job on startup');
-  externalApiPusherCron.execute().catch((error) => {
-    logger.error(
-      { error: error instanceof Error ? error.message : String(error) },
-      'Upload scrap properties cron job failed on startup'
-    );
+  // Schedule the cron job
+  cron.schedule(cronSchedule, async () => {
+    await externalApiPusherCron.execute();
+  }, {
+    scheduled: true,
+    timezone: 'UTC',
   });
+
+  // Execute immediately on startup (optional, can be disabled)
+  // Supports both new (CRON_UPLOAD_SCRAP_PROPERTIES_RUN_ON_STARTUP) and old (CRON_PUSH_EXTERNAL_API_RUN_ON_STARTUP) env vars
+  const runOnStartup = process.env.CRON_UPLOAD_SCRAP_PROPERTIES_RUN_ON_STARTUP === 'true' || process.env.CRON_PUSH_EXTERNAL_API_RUN_ON_STARTUP === 'true';
+  if (runOnStartup) {
+    logger.info('Executing upload scrap properties cron job on startup');
+    externalApiPusherCron.execute().catch((error) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        'Upload scrap properties cron job failed on startup'
+      );
+    });
+  }
+} catch (error) {
+  logger.error(
+    { error: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack : undefined },
+    'Failed to initialize upload scrap properties cron job'
+  );
+  // Don't exit - let PM2 handle restart
+  externalApiPusherCron = null as any;
 }
 
+// Handle unhandled errors to prevent crashes
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error(
+    { reason, promise },
+    'Unhandled Rejection in upload scrap properties cron job'
+  );
+});
+
+process.on('uncaughtException', (error) => {
+  logger.error(
+    { error: error.message, stack: error.stack },
+    'Uncaught Exception in upload scrap properties cron job'
+  );
+  // Don't exit on uncaught exception - let PM2 handle it
+});
+
 // Handle graceful shutdown
+let isShuttingDown = false;
+
 process.on('SIGINT', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGINT again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGINT, shutting down upload scrap properties cron...');
-  await externalApiPusherCron.cleanup();
-  process.exit(0);
+  try {
+    if (externalApiPusherCron) {
+      await externalApiPusherCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
 
 process.on('SIGTERM', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGTERM again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGTERM, shutting down upload scrap properties cron...');
-  await externalApiPusherCron.cleanup();
-  process.exit(0);
+  try {
+    if (externalApiPusherCron) {
+      await externalApiPusherCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
+
+// Keep process alive - use multiple methods for PM2 compatibility
+try {
+  process.stdin.resume();
+} catch (error) {
+  // stdin might not be available in PM2, that's okay
+}
+
+// Keep event loop alive with interval (PM2 compatible)
+setInterval(() => {
+  // Heartbeat to keep process alive
+}, 60000); // Every minute
 
 logger.info('Upload scrap properties cron job initialized and running (formerly external API pusher)');
 

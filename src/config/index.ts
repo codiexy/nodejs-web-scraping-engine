@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { appConfig } from './configLoader.js';
 
 dotenv.config();
 
@@ -36,21 +37,26 @@ export const config = {
   },
 
   scraping: {
-    crawlDelayMs: getEnvNumber('CRAWL_DELAY_MS', 2000),
-    maxRetries: getEnvNumber('MAX_RETRIES', 3),
-    requestTimeoutMs: getEnvNumber('REQUEST_TIMEOUT_MS', 30000),
-    maxConcurrentJobs: getEnvNumber('MAX_CONCURRENT_JOBS', 5),
+    crawlDelayMs: getEnvNumber('CRAWL_DELAY_MS', appConfig.scraping.crawlDelayMs),
+    maxRetries: getEnvNumber('MAX_RETRIES', appConfig.scraping.maxRetries),
+    requestTimeoutMs: getEnvNumber('REQUEST_TIMEOUT_MS', appConfig.scraping.requestTimeoutMs),
+    maxConcurrentJobs: getEnvNumber('MAX_CONCURRENT_JOBS', appConfig.scraping.maxConcurrentJobs),
     userAgents: getEnv('USER_AGENTS', '').split(',').filter(Boolean),
   },
 
   queue: {
-    pollIntervalMs: getEnvNumber('QUEUE_POLL_INTERVAL_MS', 5000),
-    maxAttempts: getEnvNumber('MAX_QUEUE_ATTEMPTS', 3),
+    pollIntervalMs: getEnvNumber('QUEUE_POLL_INTERVAL_MS', appConfig.queue.pollIntervalMs),
+    maxAttempts: getEnvNumber('MAX_QUEUE_ATTEMPTS', appConfig.queue.maxAttempts),
   },
 
   sites: {
-    enableFlatfox: getEnvBoolean('ENABLE_FLATFOX', true),
-    enableAlloggiticino: getEnvBoolean('ENABLE_ALLOGGITICINO', true),
+    enableFlatfox: getEnvBoolean('ENABLE_FLATFOX', appConfig.sites.enableFlatfox),
+    enableAlloggiticino: getEnvBoolean('ENABLE_ALLOGGITICINO', appConfig.sites.enableAlloggiticino),
+  },
+
+  api: {
+    timeout: getEnvNumber('API_TIMEOUT', appConfig.api.timeout),
+    downloadAssets: getEnvBoolean('API_DOWNLOAD_ASSETS', appConfig.api.downloadAssets),
   },
 } as const;
 

@@ -111,9 +111,10 @@ async function testMultipleListings(save: boolean): Promise<void> {
   const scraper = new FlatfoxScraper(logger);
 
   try {
-    const properties = await scraper.scrapeListingsPage();
+    const result = await scraper.scrapeListingsPage();
+    const properties = result.properties;
     
-    console.log(`\n✅ Scraping successful! Found ${properties.length} properties\n`);
+    console.log(`\n✅ Scraping successful! Found ${properties.length} properties (hasMore: ${result.hasMore})\n`);
     
     properties.forEach((property, index) => {
       const otherData = property.otherData as any;

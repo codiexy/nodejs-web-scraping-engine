@@ -58,6 +58,7 @@ model Option {
 model InitialScraping {
   id        Int      @id @default(autoincrement())
   fk        BigInt?  // Flatfox pk (nullable initially)
+  scraper   String   @default("flatfox") @db.VarChar(50) // Scraper identifier (flatfox, alloggiticino, etc.)
   otherData Json     @map("other_data") // Raw API metadata
   status    Int      @default(0) // 0 = Pending, 1 = Done, 2 = Error
   uniqueKey String?  @db.VarChar(255) // For duplicate prevention
@@ -67,6 +68,31 @@ model InitialScraping {
 
   @@index([status], name: "idx_initial_scraping_status")
   @@index([fk], name: "idx_initial_scraping_fk")
+  @@index([scraper], name: "idx_initial_scraping_scraper")
+  @@index([status, scraper], name: "idx_initial_scraping_status_scraper")
   @@index([uniqueKey, uniqueValue], name: "idx_initial_scraping_unique")
   @@map("initial_scraping")
+}
+
+model Address {
+  id          Int      @id @default(autoincrement())
+  street      String?  @db.VarChar(500)
+  city        String?  @db.VarChar(255)
+  state       String?  @db.VarChar(255)
+  zipCode     String?  @db.VarChar(50) @map("zip_code")
+  country     String?  @db.VarChar(100)
+  countryCode String?  @db.VarChar(10) @map("country_code")
+  latitude    Decimal? @db.Decimal(10, 8)
+  longitude   Decimal? @db.Decimal(11, 8)
+  fullAddress String?  @db.Text @map("full_address")
+  addressData Json?    @map("address_data") // Store full LocationIQ response
+  searchQuery String?  @db.VarChar(500) @map("search_query") // For forward geocoding cache
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([latitude, longitude], name: "idx_address_coordinates")
+  @@index([city, state, zipCode], name: "idx_address_location")
+  @@index([searchQuery], name: "idx_address_search_query")
+  @@index([updatedAt], name: "idx_address_updated_at")
+  @@map("addresses")
 }

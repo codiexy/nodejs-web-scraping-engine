@@ -1,0 +1,17 @@
+{
+  "address": {
+    "country": "CH"
+  },
+  "pricing": {
+    "currency": "CHF"
+  },
+  "availability": {
+    "status": "available"
+  },
+  "contact": {
+    "name": null,
+    "phone": null,
+    "email": null
+  }
+}
+

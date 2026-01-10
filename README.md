@@ -45,8 +45,6 @@
 - ✅ **Date Filtering**: Only scrapes properties from the last 3 months
 - ✅ **Two-Phase Scraping**: Advanced Flatfox scraping with pre-scraping mode
 - ✅ **Production Ready**: Built for reliability, scalability, and maintainability
-- 🔄 **Future: Multi-Database Support** - MongoDB, MySQL, and more (coming soon)
-- 🔄 **Future: More Website Scrapers** - Dynamic configuration for any real estate site
 
 ## ✨ Features
 
@@ -205,16 +203,7 @@ All configuration is done through environment variables. See `env.example` for a
 
 ### Quick Start
 
-```bash
-# 1. Scrape properties
-npm run cli scrap-properties scraper=alloggiticino
-
-# 2. Scrape property details
-npm run cli scrap-property-details limit=10
-
-# 3. Upload to external API
-npm run cli upload-scrap-properties limit=50
-```
+For **local testing**, you need to run **3 steps** in sequence. See [CLI Commands](#-cli-commands) section below for all available commands and options.
 
 ## 📖 CLI Commands
 
@@ -226,32 +215,53 @@ npm run cli help
 
 ### Scrap Properties
 
-Scrape property listings from enabled scrapers (only last 3 months).
+Scrape property listings from enabled scrapers using **round-robin strategy** (only last 3 months).
+
+**Round-Robin Strategy:**
+- Processes all enabled scrapers in rotation (alternating between scrapers)
+- Each scraper fetches 5 properties per round
+- Continues until all scrapers are exhausted
+- Prevents server overload with controlled batch sizes
 
 ```bash
-# Using scraper name
-npm run cli scrap-properties scraper=alloggiticino
+# Scrape from all enabled scrapers (round-robin - both Flatfox and Alloggiticino)
+npm run cli scrap-properties
+
+# Scrape from specific scraper only
 npm run cli scrap-properties scraper=flatfox
+npm run cli scrap-properties scraper=alloggiticino
 
 # Using URL (auto-detects scraper)
+npm run cli scrap-properties url="https://flatfox.ch/api/v1/public-listing/"
 npm run cli scrap-properties url="https://www.alloggiticino.ch/appartamenti/"
-
-# Without arguments (uses first enabled scraper)
-npm run cli scrap-properties
 ```
 
 **Options:**
-- `url=` - URL to scrape
+- `url=` - URL to scrape (uses specific scraper for that URL)
 - `scraper=` - Scraper name (`flatfox` or `alloggiticino`)
+- Without arguments - Uses **round-robin** to process all enabled scrapers (both Flatfox and Alloggiticino together)
+
+**How Round-Robin Works:**
+```
+Round 1:
+  - Flatfox: 5 properties
+  - Alloggiticino: 5 properties
+  
+Round 2:
+  - Flatfox: 5 properties (continues from where it left)
+  - Alloggiticino: 5 properties (continues from where it left)
+  
+... continues until all scrapers exhausted
+```
 
 ### Pre-Scraping (Flatfox Two-Phase Mode)
 
 ```bash
-# Step 1: Pre-scraping (Phase 1) - Fetch from Pin API
+# Step 1: Pre-scraping (Phase 1) - Fetch from Pin API (Flatfox only)
 npm run cli pre-scraping
 
-# Step 2: Main scraping (Phase 2) - Process pending entries
-npm run cli scrap-properties scraper=flatfox
+# Step 2: Main scraping (Phase 2) - Process pending entries (both scrapers)
+npm run cli scrap-properties
 ```
 
 ### Scrap Property Details
@@ -300,7 +310,18 @@ npm run cli queue:status
 
 # Retry a failed queue entry
 npm run cli queue:retry 42
+
+# Bulk retry errors (update error status to pending)
+npm run cli retry-errors table=queue limit=50
+npm run cli retry-errors table=initial_scraping limit=100
 ```
+
+**Retry Errors Command:**
+- `table=` - Table name (`queue` or `initial_scraping`)
+- `limit=` - Maximum number of entries to update
+- Updates oldest error entries first
+- For `queue` table: Updates error status to pending
+- For `initial_scraping` table: Updates error status (2) to pending (0)
 
 ### Property Commands
 
@@ -330,17 +351,17 @@ npm run cli pagination:set-offset 0
 
 ## 📖 Cron Jobs
 
-### All Cron Jobs (5 Separate Commands)
+### All Cron Jobs (4 Separate Commands)
 
-In production, you need to configure **5 separate cron jobs**:
+In production, you need to configure **4 separate cron jobs**:
 
 ```bash
 # 1. Pre-scraping (Flatfox Phase 1 - optional, only if using Flatfox two-phase mode)
 npm run cron:pre-scraping
 
-# 2. Scrap Properties (handles both Flatfox and Alloggiticino)
-#    - Alloggiticino: Direct scraping from HTML pages
+# 2. Scrap Properties (handles both Flatfox and Alloggiticino together)
 #    - Flatfox: Direct scraping from API (standard mode) OR Phase 2
+#    - Alloggiticino: Direct scraping from HTML pages
 npm run cron:scrap-properties
 
 # 3. Scrap Property Details (scrapes HTML for all scrapers)
@@ -350,91 +371,102 @@ npm run cron:scrap-property-details
 npm run cron:upload-scrap-properties
 ```
 
-**Important:** All 5 commands are **separate cron jobs** that must be configured individually in production:
+**Important:** All 4 commands are **separate cron jobs** that must be configured individually in production:
 1. **Pre-scraping** - Only needed for Flatfox two-phase mode (optional)
-2. **Scrap Properties** - Handles both Flatfox and Alloggiticino scrapers
+2. **Scrap Properties** - Handles both Flatfox and Alloggiticino together
 3. **Scrap Property Details** - Processes draft queue entries
 4. **Upload Scrap Properties** - Sends processed data to external API
 
 ### Production Deployment with PM2
 
-#### Complete Setup (All 5 Cron Jobs)
+#### Complete Setup (4 PM2 Processes: 3 Required + 1 Optional)
 
 ```bash
-# Install PM2 globally
+# First, build the application
+npm run build
+
+# Install PM2 globally (if not already installed)
 npm install -g pm2
 
-# Start all 5 cron jobs (configure based on your needs)
-# 1. Pre-scraping (optional - only if using Flatfox two-phase mode)
+# Start all 4 PM2 processes:
+
+# 1. Pre-scraping (OPTIONAL - only if using Flatfox two-phase mode)
 pm2 start dist/workers/cron-pre-scraping.js --name pre-scraping
 
-# 2. Scrap Properties (handles both Flatfox and Alloggiticino automatically)
-#    This single command handles both scrapers based on .env configuration
+# 2. Scrap Properties (REQUIRED - handles both scrapers with round-robin)
+#    This single process handles both Flatfox and Alloggiticino automatically
+#    Uses round-robin: alternates between scrapers (5 properties per round)
 pm2 start dist/workers/cron-fetch-listings.js --name scrap-properties
 
-# 3. Scrap Property Details
+# 3. Scrap Property Details (REQUIRED)
 pm2 start dist/workers/cron-fetch-property-details.js --name scrap-property-details
 
-# 4. Upload Scrap Properties
+# 4. Upload Scrap Properties (REQUIRED)
 pm2 start dist/workers/cron-push-external-api.js --name upload-scrap-properties
 
 # View status
 pm2 status
 
 # View logs
-pm2 logs
-
-# View logs for specific cron job
-pm2 logs scrap-properties
+pm2 logs                    # View all logs
+pm2 logs scrap-properties   # View logs for specific process
 
 # Save configuration
 pm2 save
 pm2 startup
+
+# Useful PM2 commands
+pm2 restart scrap-properties    # Restart specific process
+pm2 stop scrap-properties       # Stop specific process
+pm2 delete scrap-properties     # Remove process from PM2
 ```
 
 **Important Configuration for Scrap Properties:**
 
-The `scrap-properties` cron job automatically handles **both Flatfox and Alloggiticino** based on your `.env` file settings:
+The `scrap-properties` cron job automatically handles **both Flatfox and Alloggiticino** together based on your `.env` file settings:
 
 ```env
-# Enable scrapers (both can be enabled at the same time)
+# Enable both scrapers (both can be enabled at the same time)
 ENABLE_FLATFOX=true
 ENABLE_ALLOGGITICINO=true
 
 # The scrap-properties cron will automatically:
 # - Scrape Flatfox if ENABLE_FLATFOX=true
 # - Scrape Alloggiticino if ENABLE_ALLOGGITICINO=true
-# - Handle both in a single cron job execution
+# - Handle both Flatfox and Alloggiticino together in a single cron job execution
 ```
 
 **How it works:**
-- **Single PM2 process:** One `scrap-properties` cron job handles both scrapers
+- **Single PM2 process:** One `scrap-properties` cron job handles both Flatfox and Alloggiticino
 - **Automatic detection:** Reads `ENABLE_FLATFOX` and `ENABLE_ALLOGGITICINO` from `.env`
-- **Sequential execution:** Runs Flatfox first (if enabled), then Alloggiticino (if enabled)
-- **Independent schedules:** Each scraper runs on the same cron schedule but processes separately
+- **Round-robin execution:** Alternates between Flatfox and Alloggiticino, fetching 5 properties per round from each
+- **Balanced processing:** Ensures fair distribution of requests across both scrapers
+- **Server-friendly:** Controlled batch sizes prevent server overload
+- **Independent schedules:** Both scrapers run on the same cron schedule but process in rotation
 
 **Note:** 
 - **Pre-scraping** is optional - only start if using Flatfox two-phase mode
-- **Scrap Properties** is a single cron job that handles both scrapers automatically
+- **Scrap Properties** is a single cron job that handles both Flatfox and Alloggiticino automatically together
 - All other cron jobs are required for the complete workflow
 - Each cron job runs independently on its own schedule
 
 ### Cron Job Configuration
 
-Configure all 5 cron jobs in `.env`:
+Configure all 4 cron jobs in `.env` (3 required + 1 optional):
 
 ```env
-# Cron Schedules (5 separate cron jobs)
-# 1. Pre-scraping (optional - only for Flatfox two-phase mode)
+# Cron Schedules (4 cron jobs: 3 required + 1 optional)
+# 1. Pre-scraping (OPTIONAL - only for Flatfox two-phase mode)
 CRON_PRE_SCRAPING_SCHEDULE=0 0 * * *  # Daily at midnight
 
-# 2. Scrap Properties (handles both Flatfox and Alloggiticino)
+# 2. Scrap Properties (REQUIRED - handles both Flatfox and Alloggiticino together with round-robin)
+#    Uses round-robin strategy: alternates between Flatfox and Alloggiticino (5 properties per round)
 CRON_SCRAP_PROPERTIES_SCHEDULE=0 * * * *  # Every hour
 
-# 3. Scrap Property Details
+# 3. Scrap Property Details (REQUIRED)
 CRON_SCRAP_PROPERTY_DETAILS_SCHEDULE=*/5 * * * *  # Every 5 minutes
 
-# 4. Upload Scrap Properties
+# 4. Upload Scrap Properties (REQUIRED)
 CRON_UPLOAD_SCRAP_PROPERTIES_SCHEDULE=*/2 * * * *  # Every 2 minutes
 
 # Batch Sizes
@@ -446,6 +478,10 @@ CRON_PRE_SCRAPING_RUN_ON_STARTUP=false
 CRON_SCRAP_PROPERTIES_RUN_ON_STARTUP=false
 CRON_SCRAP_PROPERTY_DETAILS_RUN_ON_STARTUP=false
 CRON_UPLOAD_SCRAP_PROPERTIES_RUN_ON_STARTUP=false
+
+# Enable/Disable Scrapers (both can be enabled simultaneously - both work together)
+ENABLE_FLATFOX=true
+ENABLE_ALLOGGITICINO=true
 ```
 
 ### Cron Job Details
@@ -461,23 +497,33 @@ CRON_UPLOAD_SCRAP_PROPERTIES_RUN_ON_STARTUP=false
 - **Default schedule:** Daily at midnight
 - **Required:** Only if `ENABLE_FLATFOX=true` and using two-phase mode
 
-#### 2. Scrap Properties (Handles Both Scrapers)
+#### 2. Scrap Properties (Handles Both Flatfox and Alloggiticino with Round-Robin)
 
 - **Command:** `npm run cron:scrap-properties`
 - **PM2 Command:** `pm2 start dist/workers/cron-fetch-listings.js --name scrap-properties`
 - **What it does:**
-  - **Single cron job** that handles both Flatfox and Alloggiticino automatically
+  - **Single cron job** that handles both **Flatfox and Alloggiticino** automatically
+  - Uses **round-robin strategy** to process all enabled scrapers in rotation
+  - **Flatfox:** Direct scraping from listing API (standard mode) OR processes pending entries from `initial_scraping` table (two-phase mode)
   - **Alloggiticino:** Direct scraping from HTML pages (`alloggiticino.ch/appartamenti/`)
-  - **Flatfox Standard Mode:** Direct scraping from listing API
-  - **Flatfox Two-Phase Mode:** Processes pending entries from `initial_scraping` table (Phase 2)
-- **How it handles both scrapers:**
+- **Round-Robin Strategy:**
   - Reads `ENABLE_FLATFOX` and `ENABLE_ALLOGGITICINO` from `.env` file
-  - If `ENABLE_FLATFOX=true`: Runs Flatfox scraper
-  - If `ENABLE_ALLOGGITICINO=true`: Runs Alloggiticino scraper
-  - Both can run in the same cron execution if both are enabled
-  - **No need for separate PM2 commands** - one command handles both
+  - **Round 1:** Flatfox fetches 5 properties → Alloggiticino fetches 5 properties
+  - **Round 2:** Flatfox fetches next 5 properties → Alloggiticino fetches next 5 properties
+  - Continues rotating until all scrapers are exhausted
+  - Each scraper maintains its own pagination state (offset/page number)
+  - **Benefits:**
+    - Balanced data collection from both scrapers
+    - Prevents server overload with controlled batch sizes (5 per round)
+    - Fair rotation ensures no scraper dominates
+    - Latest data from all sources regularly
+- **Configuration:**
+  - **Properties per round:** 5 (default, can be modified in code)
+  - **Delay between rounds:** 1 second
+  - **Delay between scrapers:** 500ms
+  - **Max rounds:** 200 (safety limit)
 - **Default schedule:** Every hour
-- **Required:** Yes (single cron job handles both scrapers based on `.env` configuration)
+- **Required:** Yes (single cron job handles both Flatfox and Alloggiticino with round-robin based on `.env` configuration)
 
 #### 3. Scrap Property Details
 
@@ -579,15 +625,53 @@ npm run type-check               # Type check without building
 
 ### Manual Full Processing
 
+See [CLI Commands](#-cli-commands) section above for all available commands.
+
+**Basic workflow:**
 ```bash
-# Step 1: Scrape properties
-npm run cli scrap-properties scraper=alloggiticino
+# Step 1: Scrape properties (both Flatfox and Alloggiticino)
+npm run cli scrap-properties
 
 # Step 2: Scrape property details
-npm run cli scrap-property-details propertyId=42
+npm run cli scrap-property-details limit=10
 
 # Step 3: Upload to external API
-npm run cli upload-scrap-properties propertyId=42
+npm run cli upload-scrap-properties limit=10
+```
+
+### Production Setup (4 PM2 Commands)
+
+In production, you need to configure **4 PM2 processes** (3 required + 1 optional):
+
+```bash
+# Build the application first
+npm run build
+
+# Install PM2 globally (if not already installed)
+npm install -g pm2
+
+# 1. Pre-scraping (OPTIONAL - only for Flatfox two-phase mode)
+pm2 start dist/workers/cron-pre-scraping.js --name pre-scraping
+
+# 2. Scrap Properties (REQUIRED - handles both Flatfox and Alloggiticino together with round-robin)
+pm2 start dist/workers/cron-fetch-listings.js --name scrap-properties
+
+# 3. Scrap Property Details (REQUIRED)
+pm2 start dist/workers/cron-fetch-property-details.js --name scrap-property-details
+
+# 4. Upload Scrap Properties (REQUIRED)
+pm2 start dist/workers/cron-push-external-api.js --name upload-scrap-properties
+
+# Save PM2 configuration
+pm2 save
+pm2 startup
+
+# View status
+pm2 status
+
+# View logs
+pm2 logs scrap-properties        # View logs for specific process
+pm2 logs                          # View all logs
 ```
 
 ### Retry Failed Operations
@@ -596,8 +680,12 @@ npm run cli upload-scrap-properties propertyId=42
 # Check queue status
 npm run cli queue:status
 
-# Retry a failed property
+# Retry a single failed property
 npm run cli queue:retry 45
+
+# Bulk retry multiple error entries
+npm run cli retry-errors table=queue limit=50
+npm run cli retry-errors table=initial_scraping limit=100
 
 # Check the property details
 npm run cli property:show 45
@@ -651,78 +739,9 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - Add tests for new features
 - Update documentation as needed
 
-## 🚀 Roadmap & Future Plans
-
-We're continuously improving this project! Based on community feedback and adoption, we plan to expand the capabilities:
-
-### 🗄️ Multi-Database Support (Coming Soon)
-
-If this repository receives good response, we will add support for multiple databases:
-
-- ✅ **PostgreSQL** (Current)
-- 🔄 **MongoDB** - Full support with dynamic configuration
-- 🔄 **MySQL** - Full support with dynamic configuration
-- 🔄 **SQLite** - For lightweight deployments
-- 🔄 **Other popular databases** - Based on community requests
-
-**How it will work:**
-- Simply set your database type in configuration
-- All database operations will be handled automatically
-- No code changes needed - just configuration updates
-- Production-ready with optimized queries for each database
-
-### 🌐 Additional Website Scrapers (Coming Soon)
-
-We plan to add support for more real estate websites:
-
-- ✅ **Flatfox** (Current)
-- ✅ **Alloggiticino** (Current)
-- 🔄 **More major real estate platforms** - Based on demand
-- 🔄 **Dynamic scraper configuration** - Easy to add new sources
-- 🔄 **Universal scraper adapter** - Support for any website with simple config
-
-**How it will work:**
-- Add new scrapers through simple configuration files
-- No code changes required for new websites
-- Dynamic scraper detection and routing
-- Production-ready with built-in error handling
-
-### ⚙️ Dynamic Configuration System
-
-All future features will be **fully dynamic** and **configuration-driven**:
-
-- **Database Selection**: Choose your database via config
-- **Scraper Selection**: Enable/disable scrapers via config
-- **API Integration**: Configure multiple external APIs
-- **Custom Workflows**: Define your own processing pipelines
-- **Production Ready**: All features tested and optimized for production
-
-**Benefits:**
-- ✅ Zero code changes needed
-- ✅ Simple configuration updates
-- ✅ Production-ready out of the box
-- ✅ Easy to scale and maintain
-
-### 📊 How to Support This Project
-
-If you find this project useful:
-
-- ⭐ **Star this repository** - Help us reach more developers
-- 🐛 **Report issues** - Help us improve
-- 💡 **Suggest features** - Tell us what you need
-- 🤝 **Contribute** - Pull requests are welcome!
-
-**The more stars and engagement we get, the faster we'll implement these features!**
-
 ## 📄 License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 👥 Authors
-
-**codiexy** & **jaryaltester**
-
-Built with passion and dedication to create a production-ready web scraping solution.
 
 ## 🙏 Acknowledgments
 
@@ -735,10 +754,8 @@ Built with passion and dedication to create a production-ready web scraping solu
 
 <div align="center">
 
-**Made with ❤️ by codiexy & jaryaltester using Clean Architecture principles**
+**Made with ❤️ using Clean Architecture principles**
 
-⭐ **Star this repo if you find it helpful!**
-
-**Help us grow - Your support drives our roadmap! 🚀**
+⭐ Star this repo if you find it helpful!
 
 </div>

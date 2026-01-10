@@ -4,8 +4,10 @@ import { OptionsService } from '../../application/services/OptionsService.js';
 import type { Logger } from 'pino';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
+import moment from 'moment';
 import { isWithinLastMonths } from '../../utils/dateFilter.js';
 import type { IInitialScrapingRepository } from '../../domain/interfaces/IInitialScrapingRepository.js';
+import type { ScrapeListingsOptions, ScrapeListingsResult } from '../../domain/interfaces/IScraper.js';
 import {
   mapFlatfoxCategoryToPropertyType,
   normalizePropertyType,
@@ -239,7 +241,7 @@ export class FlatfoxScraper extends BaseScraper {
     }
 
     // Build otherData JSON with all extracted data
-    const otherData: Record<string, unknown> = {
+    const rawOtherData: Record<string, unknown> = {
       price: {
         amount: priceAmount,
         currency: 'CHF',
@@ -296,11 +298,14 @@ export class FlatfoxScraper extends BaseScraper {
       ),
     };
 
+    // Normalize to ensure consistent keys across all scrapers
+    const normalizedOtherData = this.normalizeOtherData(rawOtherData);
+
     return {
       title: listing.public_title || listing.short_title || `Property ${listing.pk}`,
       description: listing.description || listing.description_title || undefined,
       price: priceAmount > 0 ? priceAmount : undefined,
-      otherData,
+      otherData: normalizedOtherData,
     };
   }
 
@@ -327,17 +332,6 @@ export class FlatfoxScraper extends BaseScraper {
   }
 
   /**
-   * Save limit to options service
-   */
-  private async saveLimit(limit: number): Promise<void> {
-    if (!this.optionsService) {
-      return;
-    }
-
-    await this.optionsService.setNumber('flat_fox_limit', limit);
-  }
-
-  /**
    * Save offset to options service
    */
   private async saveOffset(offset: number): Promise<void> {
@@ -346,99 +340,6 @@ export class FlatfoxScraper extends BaseScraper {
     }
 
     await this.optionsService.setNumber('flat_fox_offset', offset);
-  }
-
-  /**
-   * Fetch all properties from Flatfox API with pagination
-   * Uses limit and offset from options table, saves updated values after each page
-   */
-  private async fetchAllPropertiesWithPagination(): Promise<FlatfoxListing[]> {
-    const allListings: FlatfoxListing[] = [];
-    
-    // Get initial limit and offset from options table
-    let limit = await this.getLimit();
-    let offset = await this.getOffset();
-
-    this.logger.info(
-      { initialOffset: offset, initialLimit: limit },
-      'Starting paginated fetch of all Flatfox properties'
-    );
-
-    // Save initial limit if not already saved
-    await this.saveLimit(limit);
-
-    await this.sleep();
-
-    try {
-      // Build URL with pagination parameters
-      const params = new URLSearchParams();
-      params.append('limit', limit.toString());
-      params.append('offset', offset.toString());
-
-      const apiUrl = `${this.apiBaseUrl}?${params.toString()}`;
-
-      this.logger.debug(
-        { offset, limit, apiUrl },
-        'Fetching properties page'
-      );
-
-      const response = await axios.get<FlatfoxPaginatedResponse>(apiUrl, {
-        headers: this.getDefaultHeaders(),
-        timeout: 30000,
-      });
-
-      const { results, next, count } = response.data;
-
-      this.logger.debug(
-        {
-          offset,
-          limit,
-          resultsCount: results.length,
-          totalCount: count,
-          hasNext: !!next,
-        },
-        'Fetched properties page'
-      );
-
-      // Add results to the collection
-      allListings.push(...results);
-
-      // Check if there's more data
-      if (!next || results.length === 0) {
-        this.logger.info(
-          {
-            totalFetched: allListings.length,
-            totalAvailable: count,
-            finalOffset: offset,
-          },
-          'Completed paginated fetch - no more pages available'
-        );
-        // Reset offset to 0 when done (for next full run)
-        await this.saveOffset(0);
-      } else {
-        // Increment offset for next page and save it
-        offset += limit;
-        await this.saveOffset(offset);
-        this.logger.debug(
-          { newOffset: offset },
-          'Updated offset for next page'
-        );
-      }
-    } catch (error) {
-      this.logger.error(
-        {
-          error: error instanceof Error ? error.message : String(error),
-          offset,
-          limit,
-        },
-        'Failed to fetch properties page'
-      );
-      // Save current offset even on error so we can resume
-      await this.saveOffset(offset);
-      throw error;
-    }
-
-    return allListings;
   }
 
   /**
@@ -515,10 +416,11 @@ export class FlatfoxScraper extends BaseScraper {
           const uniqueKey = 'flatfox_pk';
           const uniqueValue = pin.pk.toString();
 
-          // Check if already exists
+          // Check if already exists (filter by scraper to avoid duplicates across scrapers)
           const existing = await this.initialScrapingRepository.findByUniqueKey(
             uniqueKey,
-            uniqueValue
+            uniqueValue,
+            'flatfox'
           );
 
           if (existing) {
@@ -541,7 +443,7 @@ export class FlatfoxScraper extends BaseScraper {
           }
 
           // Build other_data with all pin data
-          const otherData: Record<string, unknown> = {
+          const rawOtherData: Record<string, unknown> = {
             ...pin,
             normalizedPrice,
             priceDisplay: pin.price_display,
@@ -555,9 +457,13 @@ export class FlatfoxScraper extends BaseScraper {
               : undefined,
           };
 
+          // Normalize to ensure consistent keys across all scrapers
+          const otherData = this.normalizeOtherData(rawOtherData);
+
           // Create initial scraping entry
           await this.initialScrapingRepository.create({
             fk: pin.pk,
+            scraper: 'flatfox',
             otherData,
             status: 0, // Pending
             uniqueKey,
@@ -605,8 +511,8 @@ export class FlatfoxScraper extends BaseScraper {
 
     this.logger.info({ limit }, 'Starting Phase 2 scraping from initial_scraping');
 
-    // Fetch pending entries (status = 0)
-    const pendingEntries = await this.initialScrapingRepository.findByStatus(0, limit, 0);
+    // Fetch pending entries (status = 0) for flatfox scraper only
+    const pendingEntries = await this.initialScrapingRepository.findByStatus(0, limit, 0, 'flatfox');
 
     if (pendingEntries.length === 0) {
       this.logger.info('No pending entries in initial_scraping');
@@ -712,21 +618,70 @@ export class FlatfoxScraper extends BaseScraper {
     }
   }
 
-  async scrapeListingsPage(): Promise<Property[]> {
+  async scrapeListingsPage(options?: ScrapeListingsOptions): Promise<ScrapeListingsResult> {
     // Check if pre-scraping mode is enabled
     if (this.isPreScrapingEnabled() && this.initialScrapingRepository) {
       // Phase 2: Scrape from initial_scraping table
-      return await this.scrapeFromInitialScraping();
+      const properties = await this.scrapeFromInitialScraping();
+      return {
+        properties,
+        hasMore: false, // Pre-scraping mode doesn't support pagination
+        nextContinueFrom: undefined,
+      };
     }
 
-    // Original behavior: Direct scraping from API
+    // Direct scraping from API with pagination support
     try {
-      // Always use pagination with limit and offset from options table
-      // URL format: https://flatfox.ch/api/v1/public-listing/?expand=cover_image&include=is_liked&include=is_disliked&include=is_subscribed&limit=1
-      const flatfoxListings = await this.fetchAllPropertiesWithPagination();
+      const requestedLimit = options?.limit;
+      const continueFrom = options?.continueFrom as number | undefined; // offset for Flatfox
+      
+      // Determine limit: use requested limit or default from options table
+      const limit = requestedLimit || await this.getLimit();
+      
+      // Determine offset: use continueFrom if provided, otherwise get from options table
+      let offset = continueFrom !== undefined ? continueFrom : await this.getOffset();
+
+      this.logger.info(
+        { 
+          requestedLimit,
+          limit,
+          offset,
+          continueFrom: continueFrom !== undefined,
+        },
+        'Scraping Flatfox listings with pagination'
+      );
+
+      await this.sleep();
+
+      // Build URL with pagination parameters
+      const params = new URLSearchParams();
+      params.append('limit', limit.toString());
+      params.append('offset', offset.toString());
+
+      const apiUrl = `${this.apiBaseUrl}?${params.toString()}`;
+
+      this.logger.debug({ offset, limit, apiUrl }, 'Fetching properties page');
+
+      const response = await axios.get<FlatfoxPaginatedResponse>(apiUrl, {
+        headers: this.getDefaultHeaders(),
+        timeout: 30000,
+      });
+
+      const { results, next, count } = response.data;
+
+      this.logger.debug(
+        {
+          offset,
+          limit,
+          resultsCount: results.length,
+          totalCount: count,
+          hasNext: !!next,
+        },
+        'Fetched properties page'
+      );
 
       // Filter to only include allowed property types
-      const allowedListings = flatfoxListings.filter((listing) => {
+      const allowedListings = results.filter((listing) => {
         const isAllowed = isAllowedPropertyType(listing);
         if (!isAllowed) {
           this.logger.debug(
@@ -754,38 +709,76 @@ export class FlatfoxScraper extends BaseScraper {
         return isRecent;
       });
 
-      this.logger.info(
-        { 
-          totalListings: flatfoxListings.length,
-          allowedListings: allowedListings.length,
-          recentListings: recentListings.length,
-          filteredByType: flatfoxListings.length - allowedListings.length,
-          filteredByDate: allowedListings.length - recentListings.length
-        },
-        'Filtered listings by property type and date'
-      );
-
       // Convert to Property entities
       const properties = recentListings.map((listing) =>
         this.convertFlatfoxListing(listing)
       );
 
+      // Determine if there are more properties available
+      const hasMore = !!next && results.length > 0;
+      
+      // Calculate next offset if there's more data
+      const nextContinueFrom = hasMore ? offset + limit : undefined;
+
+      // Save offset for next call (if using options table, not continueFrom)
+      if (!continueFrom && this.optionsService) {
+        if (hasMore && nextContinueFrom !== undefined) {
+          await this.saveOffset(nextContinueFrom);
+        } else {
+          // Reset offset when done
+          await this.saveOffset(0);
+        }
+      }
+
       this.logger.info(
-        { propertiesFound: properties.length },
+        { 
+          propertiesFound: properties.length,
+          hasMore,
+          nextOffset: nextContinueFrom,
+          filteredByType: results.length - allowedListings.length,
+          filteredByDate: allowedListings.length - recentListings.length
+        },
         'Flatfox listings page scraped'
       );
 
-      return properties;
+      return {
+        properties,
+        hasMore,
+        nextContinueFrom,
+      };
     } catch (error) {
       this.logger.error(
         {
           error: error instanceof Error ? error.message : String(error),
         },
-          'Failed to scrape Flatfox listings page'
-        );
-        return [];
-      }
+        'Failed to scrape Flatfox listings page'
+      );
+      return {
+        properties: [],
+        hasMore: false,
+        nextContinueFrom: undefined,
+      };
     }
+  }
+
+  /**
+   * Legacy method for backward compatibility
+   * Fetches all properties without pagination
+   */
+  async scrapeListingsPageAll(): Promise<Property[]> {
+    const allProperties: Property[] = [];
+    let continueFrom: number | undefined = undefined;
+    let hasMore = true;
+
+    while (hasMore) {
+      const result = await this.scrapeListingsPage({ continueFrom });
+      allProperties.push(...result.properties);
+      hasMore = result.hasMore;
+      continueFrom = result.nextContinueFrom as number | undefined;
+    }
+
+    return allProperties;
+  }
 
   /**
    * Scrape property details from HTML page - Step 2
@@ -804,21 +797,55 @@ export class FlatfoxScraper extends BaseScraper {
       // Extract subtitle/address from h2
       const subtitle = $('.widget-listing-title h2').text().trim() || '';
 
-      // Extract full description from markdown div
+      // Extract full description from h2 tag after listing-iframe-container
       let description = '';
-      const markdownDiv = $('.markdown');
-      if (markdownDiv.length > 0) {
-        // Get text content, preserving line breaks
-        description = markdownDiv.text().trim();
+      
+      // Find the Description h2 after listing-iframe-container
+      const listingIframeContainer = $('.listing-iframe-container');
+      if (listingIframeContainer.length > 0) {
+        // Find the next div with h2 containing "Description"
+        const descriptionSection = listingIframeContainer.nextAll().filter((_, elem) => {
+          const h2 = $(elem).find('h2');
+          return h2.length > 0 && h2.text().toLowerCase().includes('description');
+        }).first();
+        
+        if (descriptionSection.length > 0) {
+          // Get text from user-generated-content strong tag if available
+          const userContent = descriptionSection.find('.user-generated-content').text().trim();
+          
+          // Get text from markdown div
+          const markdownDiv = descriptionSection.find('.markdown');
+          let markdownText = '';
+          if (markdownDiv.length > 0) {
+            // Get text content, preserving line breaks
+            markdownText = markdownDiv.text().trim();
+          }
+          
+          // Combine user content and markdown
+          if (userContent && markdownText) {
+            description = userContent + '\n\n' + markdownText;
+          } else if (userContent) {
+            description = userContent;
+          } else if (markdownText) {
+            description = markdownText;
+          }
+        }
       }
       
-      // Also check for user-generated-content strong tag
-      const userContent = $('.user-generated-content').text().trim();
-      if (userContent && !description.includes(userContent)) {
-        description = userContent + (description ? '\n\n' + description : '');
+      // Fallback to original method if not found above
+      if (!description) {
+        const markdownDiv = $('.markdown');
+        if (markdownDiv.length > 0) {
+          description = markdownDiv.text().trim();
+        }
+        
+        const userContent = $('.user-generated-content').text().trim();
+        if (userContent && !description.includes(userContent)) {
+          description = userContent + (description ? '\n\n' + description : '');
+        }
       }
 
-      // Fallback to meta description if nothing found
+      // Final fallback to meta description
       if (!description) {
         description = $('meta[name="description"]').attr('content') || '';
       }
@@ -863,49 +890,195 @@ export class FlatfoxScraper extends BaseScraper {
 
       // Extract property details from tables
       const propertyDetails: Record<string, unknown> = {};
+      
+      // Variables to store parsed values
+      let grossRent: number | null = null;
+      let netRent: number | null = null;
+      let utilitiesAmount: number | null = null;
+      let availableFrom: string | null = null;
+      let rooms: number | null = null;
+      let floor: number | null = null;
+      let livingspace: number | null = null;
+      let usableSpace: number | null = null;
+      let yearBuilt: number | null = null;
 
-      // Extract rent information
+      // Extract rent information from Rent table
       const rentTable = $('h2:contains("Rent")').next('table');
       if (rentTable.length > 0) {
         rentTable.find('tbody tr').each((_, row) => {
           const label = $(row).find('td').first().text().trim();
           const value = $(row).find('td').last().text().trim();
+          
           if (label && value) {
-            propertyDetails[label.toLowerCase().replace(/\s+/g, '_')] = value;
+            const labelLower = label.toLowerCase();
+            
+            // Parse Gross rent (incl. utilities) - this is the main price
+            if (labelLower.includes('gross rent') && labelLower.includes('incl')) {
+              const priceMatch = this.extractPrice(value);
+              if (priceMatch.amount > 0) {
+                grossRent = priceMatch.amount;
+                propertyDetails.grossRent = grossRent;
+              }
+            }
+            // Parse Net rent (excl. utilities) - use as deposit
+            else if (labelLower.includes('net rent') && labelLower.includes('excl')) {
+              const priceMatch = this.extractPrice(value);
+              if (priceMatch.amount > 0) {
+                netRent = priceMatch.amount;
+                propertyDetails.netRent = netRent;
+                propertyDetails.deposit = netRent; // Store as deposit as per user requirement
+              }
+            }
+            // Parse Utilities
+            else if (labelLower.includes('utilities') || labelLower === 'utilities:') {
+              const priceMatch = this.extractPrice(value);
+              if (priceMatch.amount > 0) {
+                utilitiesAmount = priceMatch.amount;
+                propertyDetails.utilities = utilitiesAmount;
+              }
+            }
           }
         });
       }
 
-      // Extract details information
+      // Extract details information from Details table
       const detailsTable = $('h2:contains("Details")').next('table');
       if (detailsTable.length > 0) {
         detailsTable.find('tbody tr').each((_, row) => {
           const label = $(row).find('td').first().text().trim();
           const value = $(row).find('td').last().text().trim();
+          
           if (label && value) {
-            const key = label.toLowerCase().replace(/\s+/g, '_');
-            propertyDetails[key] = value;
+            const labelLower = label.toLowerCase();
             
-            // Parse specific fields
-            if (key === 'usable_space' || key === 'space') {
-              const spaceMatch = value.match(/(\d+(?:[.,]\d+)?)\s*m²/i);
+            // Parse Number of rooms - convert "3 ½" to 3.5
+            if (labelLower.includes('number of rooms') || labelLower.includes('rooms')) {
+              // Handle formats like "3 ½", "3.5", "3½"
+              const roomsMatch = value.match(/(\d+)\s*[½½]|(\d+[.,]\d+)|(\d+)/);
+              if (roomsMatch) {
+                if (roomsMatch[1]) {
+                  // Has ½ symbol
+                  rooms = parseFloat(roomsMatch[1]) + 0.5;
+                } else if (roomsMatch[2]) {
+                  // Decimal format
+                  const parsed = this.parseEuropeanNumber(roomsMatch[2]);
+                  rooms = parsed !== undefined ? parsed : null;
+                } else if (roomsMatch[3]) {
+                  // Integer
+                  rooms = parseFloat(roomsMatch[3]);
+                }
+                if (rooms !== null && !isNaN(rooms)) {
+                  propertyDetails.rooms = rooms;
+                }
+              }
+            }
+            // Parse Floor - handle "ground floor" as 0, or extract number
+            else if (labelLower.includes('floor') || labelLower === 'floor:') {
+              const floorLower = value.toLowerCase();
+              if (floorLower.includes('ground') || floorLower.includes('erste') || floorLower.includes('first')) {
+                floor = 0;
+                propertyDetails.floor = 0;
+              } else {
+                const floorMatch = value.match(/(\d+)/);
+                if (floorMatch) {
+                  floor = parseInt(floorMatch[1], 10);
+                  propertyDetails.floor = floor;
+                }
+              }
+            }
+            // Parse Livingspace - convert m² to sqft (mark as m² for conversion)
+            else if (labelLower.includes('livingspace') || labelLower.includes('living space')) {
+              const spaceMatch = value.match(/(\d+(?:[.,]\d+)?)\s*m[²2]/i);
               if (spaceMatch) {
-                propertyDetails.usableSpace = parseFloat(spaceMatch[1].replace(',', '.'));
+                const spaceM2 = this.parseEuropeanNumber(spaceMatch[1]);
+                if (spaceM2 !== undefined && !isNaN(spaceM2)) {
+                  livingspace = spaceM2;
+                  propertyDetails.livingspace = spaceM2; // Store as m², conversion happens in PushToExternalAPI
+                  propertyDetails.livingspaceUnit = 'm²';
+                }
               }
-            } else if (key === 'floor') {
-              // Extract floor number if possible
-              const floorMatch = value.match(/(\d+)/);
-              if (floorMatch) {
-                propertyDetails.floorNumber = parseInt(floorMatch[1], 10);
+            }
+            // Parse Usable space - convert m² to sqft (mark as m² for conversion)
+            else if (labelLower.includes('usable space') || labelLower.includes('usable')) {
+              const spaceMatch = value.match(/(\d+(?:[.,]\d+)?)\s*m[²2]/i);
+              if (spaceMatch) {
+                const spaceM2 = this.parseEuropeanNumber(spaceMatch[1]);
+                if (spaceM2 !== undefined && !isNaN(spaceM2)) {
+                  usableSpace = spaceM2;
+                  propertyDetails.usableSpace = spaceM2; // Store as m², conversion happens in PushToExternalAPI
+                  propertyDetails.usableSpaceUnit = 'm²';
+                }
               }
-            } else if (key === 'facilities') {
-              // Split facilities into array
-              const facilities = value.split(',').map(f => f.trim()).filter(f => f);
-              propertyDetails.facilities = facilities;
-            } else if (key === 'available') {
-              propertyDetails.availableDate = value;
-            } else if (key === 'reference') {
+            }
+            // Parse Year of construction → yearBuilt
+            else if (labelLower.includes('year of construction') || labelLower.includes('construction')) {
+              const yearMatch = value.match(/(\d{4})/);
+              if (yearMatch) {
+                yearBuilt = parseInt(yearMatch[1], 10);
+                if (!isNaN(yearBuilt)) {
+                  propertyDetails.yearBuilt = yearBuilt;
+                }
+              }
+            }
+            // Parse Available date - convert "1. March 2026" to ISO format
+            else if (labelLower.includes('available') || labelLower === 'available:') {
+              try {
+                // Parse formats like "1. March 2026", "1 March 2026", "01.03.2026"
+                const dateStr = value.trim();
+                // Use moment.js to parse various date formats
+                let parsedDate: moment.Moment | null = null;
+                
+                // Try different date formats (English months)
+                const dateFormats = [
+                  'D. MMMM YYYY',  // "1. March 2026"
+                  'D MMMM YYYY',   // "1 March 2026"
+                  'DD.MM.YYYY',    // "01.03.2026"
+                  'DD-MM-YYYY',    // "01-03-2026"
+                  'YYYY-MM-DD',    // "2026-03-01"
+                  'MMMM D, YYYY',  // "March 1, 2026"
+                  'D MMM YYYY',    // "1 Mar 2026"
+                  'DD MMM YYYY',   // "01 Mar 2026"
+                ];
+                
+                for (const format of dateFormats) {
+                  parsedDate = moment(dateStr, format, true);
+                  if (parsedDate.isValid()) {
+                    break;
+                  }
+                }
+                
+                if (parsedDate && parsedDate.isValid()) {
+                  // Set to start of day in UTC to avoid timezone issues
+                  // This ensures "27. March 2026" becomes "2026-03-27T00:00:00.000Z" regardless of server timezone
+                  availableFrom = parsedDate.startOf('day').utc().toISOString();
+                  propertyDetails.availableDate = availableFrom;
+                  propertyDetails.availableFrom = availableFrom; // Also store as availableFrom for availability object
+                } else {
+                  // Fallback: store as-is
+                  propertyDetails.availableDate = dateStr;
+                }
+              } catch (error) {
+                // If parsing fails, store as-is
+                propertyDetails.availableDate = value;
+              }
+            }
+            // Parse Facilities
+            else if (labelLower.includes('facilities')) {
+              const facilities = value.split(',').map(f => f.trim()).filter(Boolean);
+              if (facilities.length > 0) {
+                propertyDetails.facilities = facilities;
+              }
+            }
+            // Parse Reference
+            else if (labelLower.includes('reference')) {
               propertyDetails.reference = value;
+            }
+            // Store other fields as-is
+            else {
+              const key = label.toLowerCase().replace(/[:\s]+/g, '_').replace(/[^a-z0-9_]/g, '');
+              if (key && key.length > 0) {
+                propertyDetails[key] = value;
+              }
             }
           }
         });
@@ -989,8 +1162,32 @@ export class FlatfoxScraper extends BaseScraper {
         }
       });
 
+      // Build price object with gross rent, net rent (deposit), and utilities
+      const priceData: Record<string, unknown> = {};
+      if (grossRent !== null) {
+        priceData.rentGross = grossRent;
+        priceData.amount = grossRent; // Main price is gross rent
+      }
+      if (netRent !== null) {
+        priceData.rentNet = netRent;
+        priceData.deposit = netRent; // Store net rent as deposit
+      }
+      if (utilitiesAmount !== null) {
+        priceData.utilities = utilitiesAmount;
+        priceData.rentCharges = utilitiesAmount; // Also store as rentCharges for compatibility
+      }
+      
+      // Build availability object with availableFrom
+      const availabilityData: Record<string, unknown> = {};
+      if (availableFrom) {
+        availabilityData.availableFrom = availableFrom;
+      }
+      if (propertyDetails.availableDate) {
+        availabilityData.availableDate = propertyDetails.availableDate;
+      }
+      
       // Build the updated otherData with full details
-      const otherData: Record<string, unknown> = {
+      const rawOtherData: Record<string, unknown> = {
         subtitle,
         description,
         images: images.length > 0 ? images : undefined,
@@ -999,6 +1196,38 @@ export class FlatfoxScraper extends BaseScraper {
         structuredData: Object.keys(structuredData).length > 0 ? structuredData : undefined,
         scrapedAt: new Date().toISOString(),
       };
+      
+      // Add price data if available
+      if (Object.keys(priceData).length > 0) {
+        rawOtherData.price = priceData;
+      }
+      
+      // Add availability data if available
+      if (Object.keys(availabilityData).length > 0) {
+        rawOtherData.availability = availabilityData;
+      }
+      
+      // Add parsed fields to otherData for easy access
+      if (rooms !== null) {
+        rawOtherData.rooms = rooms;
+      }
+      if (livingspace !== null) {
+        rawOtherData.livingspace = livingspace;
+        rawOtherData.sizeUnit = 'm²'; // Mark as m² for conversion
+      }
+      if (usableSpace !== null) {
+        rawOtherData.usableSpace = usableSpace;
+        rawOtherData.usableSpaceUnit = 'm²'; // Mark as m² for conversion
+      }
+      if (yearBuilt !== null) {
+        rawOtherData.yearBuilt = yearBuilt;
+      }
+      if (floor !== null) {
+        rawOtherData.floor = floor;
+      }
+
+      // Normalize to ensure consistent keys across all scrapers
+      const otherData = this.normalizeOtherData(rawOtherData);
 
       return {
         title,

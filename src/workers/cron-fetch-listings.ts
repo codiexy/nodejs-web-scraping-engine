@@ -114,56 +114,129 @@ class ListingFetcherCron {
   }
 }
 
-// Initialize cron job
-const listingFetcherCron = new ListingFetcherCron();
+// Initialize cron job with error handling
+let listingFetcherCron: ListingFetcherCron;
 
-// Get cron schedule from environment (default: every hour at minute 0)
-// Format: "0 * * * *" = every hour
-// Examples:
-//   "0 */6 * * *" = every 6 hours
-//   "0 0 * * *" = daily at midnight
-//   "*/30 * * * *" = every 30 minutes
-// Supports both new (CRON_SCRAP_PROPERTIES_SCHEDULE) and old (CRON_FETCH_LISTINGS_SCHEDULE) env vars
-const cronSchedule = process.env.CRON_SCRAP_PROPERTIES_SCHEDULE || process.env.CRON_FETCH_LISTINGS_SCHEDULE || '0 * * * *';
+try {
+  listingFetcherCron = new ListingFetcherCron();
 
-logger.info(
-  { schedule: cronSchedule },
-  'Scrap properties cron job scheduled (formerly listing fetcher)'
-);
+  // Get cron schedule from environment (default: every hour at minute 0)
+  // Format: "0 * * * *" = every hour
+  // Examples:
+  //   "0 */6 * * *" = every 6 hours
+  //   "0 0 * * *" = daily at midnight
+  //   "*/30 * * * *" = every 30 minutes
+  // Supports both new (CRON_SCRAP_PROPERTIES_SCHEDULE) and old (CRON_FETCH_LISTINGS_SCHEDULE) env vars
+  const cronSchedule = process.env.CRON_SCRAP_PROPERTIES_SCHEDULE || process.env.CRON_FETCH_LISTINGS_SCHEDULE || '0 * * * *';
 
-// Schedule the cron job
-cron.schedule(cronSchedule, async () => {
-  await listingFetcherCron.execute();
-}, {
-  scheduled: true,
-  timezone: 'UTC',
-});
+  logger.info(
+    { schedule: cronSchedule },
+    'Scrap properties cron job scheduled (formerly listing fetcher)'
+  );
 
-// Execute immediately on startup (optional, can be disabled)
-// Supports both new (CRON_SCRAP_PROPERTIES_RUN_ON_STARTUP) and old (CRON_FETCH_LISTINGS_RUN_ON_STARTUP) env vars
-const runOnStartup = process.env.CRON_SCRAP_PROPERTIES_RUN_ON_STARTUP === 'true' || process.env.CRON_FETCH_LISTINGS_RUN_ON_STARTUP === 'true';
-if (runOnStartup) {
-  logger.info('Executing scrap properties cron job on startup');
-  listingFetcherCron.execute().catch((error) => {
-    logger.error(
-      { error: error instanceof Error ? error.message : String(error) },
-      'Scrap properties cron job failed on startup'
-    );
+  // Schedule the cron job
+  cron.schedule(cronSchedule, async () => {
+    await listingFetcherCron.execute();
+  }, {
+    scheduled: true,
+    timezone: 'UTC',
   });
+
+  // Execute immediately on startup (optional, can be disabled)
+  // Supports both new (CRON_SCRAP_PROPERTIES_RUN_ON_STARTUP) and old (CRON_FETCH_LISTINGS_RUN_ON_STARTUP) env vars
+  const runOnStartup = process.env.CRON_SCRAP_PROPERTIES_RUN_ON_STARTUP === 'true' || process.env.CRON_FETCH_LISTINGS_RUN_ON_STARTUP === 'true';
+  if (runOnStartup) {
+    logger.info('Executing scrap properties cron job on startup');
+    listingFetcherCron.execute().catch((error) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        'Scrap properties cron job failed on startup'
+      );
+    });
+  }
+} catch (error) {
+  logger.error(
+    { error: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack : undefined },
+    'Failed to initialize scrap properties cron job'
+  );
+  // Don't exit - let PM2 handle restart
+  listingFetcherCron = null as any;
 }
 
+// Handle unhandled errors to prevent crashes
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error(
+    { reason, promise },
+    'Unhandled Rejection in scrap properties cron job'
+  );
+});
+
+process.on('uncaughtException', (error) => {
+  logger.error(
+    { error: error.message, stack: error.stack },
+    'Uncaught Exception in scrap properties cron job'
+  );
+  // Don't exit on uncaught exception - let PM2 handle it
+});
+
 // Handle graceful shutdown
+let isShuttingDown = false;
+
 process.on('SIGINT', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGINT again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGINT, shutting down listing fetcher cron...');
-  await listingFetcherCron.cleanup();
-  process.exit(0);
+  try {
+    if (listingFetcherCron) {
+      await listingFetcherCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
 
 process.on('SIGTERM', async () => {
+  if (isShuttingDown) {
+    logger.warn('Received SIGTERM again, forcing exit...');
+    process.exit(1);
+    return;
+  }
+  isShuttingDown = true;
   logger.info('Received SIGTERM, shutting down listing fetcher cron...');
-  await listingFetcherCron.cleanup();
-  process.exit(0);
+  try {
+    if (listingFetcherCron) {
+      await listingFetcherCron.cleanup();
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      { error: error instanceof Error ? error.message : String(error) },
+      'Error during cleanup, forcing exit'
+    );
+    process.exit(1);
+  }
 });
+
+// Keep process alive - use multiple methods for PM2 compatibility
+try {
+  process.stdin.resume();
+} catch (error) {
+  // stdin might not be available in PM2, that's okay
+}
+
+// Keep event loop alive with interval (PM2 compatible)
+setInterval(() => {
+  // Heartbeat to keep process alive
+}, 60000); // Every minute
 
 logger.info('Scrap properties cron job initialized and running (formerly listing fetcher)');
 

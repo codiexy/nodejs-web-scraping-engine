@@ -35,5 +35,12 @@ export interface IQueueRepository {
    * Delete queue entry
    */
   delete(id: number): Promise<void>;
+
+  /**
+   * Bulk update error status to pending
+   * @param limit - Maximum number of entries to update
+   * @returns Number of entries updated
+   */
+  bulkUpdateErrorToPending(limit: number): Promise<number>;
 }
 
